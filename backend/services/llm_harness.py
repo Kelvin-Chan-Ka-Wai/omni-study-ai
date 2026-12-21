@@ -111,6 +111,9 @@ class HybridLLMHarness:
     @classmethod
     async def get_client_and_model(cls, task: str = "reasoning") -> tuple[AsyncOpenAI, str, str]:
         mode = settings.ACTIVE_LLM_PROVIDER
+        from services.generation_pacing import timed_paper
+        if (task == 'fast' and timed_paper.get() and mode == 'hybrid_um_first' and settings.DEEPSEEK_API_KEY):
+            return cls._build_deepseek_client()
         alive, _ = await cls.is_um_genai_alive()
 
         # If user selected OpenAI (terra-6.1), check if UM GenAI hosts terra/gpt first!

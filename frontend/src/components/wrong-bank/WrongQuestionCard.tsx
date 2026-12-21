@@ -54,6 +54,7 @@ export const WrongQuestionCard: React.FC<Props> = ({ item, onUpdated }) => {
 
   const streak = item.consecutive_correct_count ?? 0;
   const required = item.required_streak ?? 3;
+  const hasAnswer = isMcq ? selectedLetters.length > 0 : writtenRetry.trim().length > 0;
 
   const toggleLetter = (letter: string) => {
     if (item.question_type === 'mcq_single') {
@@ -80,7 +81,7 @@ export const WrongQuestionCard: React.FC<Props> = ({ item, onUpdated }) => {
           res.attempt_feedback ||
           (res.attempt_is_correct
             ? 'Correct! Streak incremented.'
-            : `Incorrect.Streak reset to 0/${required}.`),
+            : `Incorrect. Streak reset to 0/${required}.`),
       });
       onUpdated();
     } finally {
@@ -90,11 +91,12 @@ export const WrongQuestionCard: React.FC<Props> = ({ item, onUpdated }) => {
 
   const handleMutate = async () => {
     setMutating(true);
-    setFeedbackBanner(null);
-    setSelectedLetters([]);
-    setWrittenRetry('');
     try {
       await OmniStudyAPI.mutateWrongQuestion(item.id);
+      setFeedbackBanner(null);
+      setSelectedLetters([]);
+      setWrittenRetry('');
+      setShowSolution(false);
       onUpdated();
     } finally {
       setMutating(false);
@@ -159,6 +161,7 @@ export const WrongQuestionCard: React.FC<Props> = ({ item, onUpdated }) => {
               <button
                 key={letter}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => toggleLetter(letter)}
                 className={`flex items-start gap-3 rounded-xl border p-3 text-left text-xs transition ${
                   isSelected
@@ -226,7 +229,7 @@ export const WrongQuestionCard: React.FC<Props> = ({ item, onUpdated }) => {
 
         <button
           type="button"
-          disabled={submitting}
+          disabled={submitting || !hasAnswer}
           onClick={handlePracticeSubmit}
           className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 transition"
         >

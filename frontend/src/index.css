@@ -18,6 +18,39 @@
   background: rgba(99, 102, 241, 0.8);
 }
 
+.prose {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.prose :is(.katex-display, pre) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.prose .katex:not(.katex-display .katex) {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+}
+
+.assessment-feedback > * + * {
+  margin-top: 0.65rem;
+}
+
+.assessment-feedback :is(h1, h2, h3, h4) {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.assessment-feedback :is(ul, ol) {
+  padding-inline-start: 1.25rem;
+}
+
+.assessment-feedback ul { list-style: disc; }
+.assessment-feedback ol { list-style: decimal; }
+
 /* Structured Study Notes & KaTeX Math Spacing */
 .study-markdown h3 {
   margin-top: 1.5rem;

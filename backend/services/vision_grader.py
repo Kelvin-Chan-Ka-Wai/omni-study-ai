@@ -1,9 +1,8 @@
 import base64
-import json
 import mimetypes
-import re
 from pathlib import Path
 from services.llm_harness import HybridLLMHarness
+from services.model_json import ModelFormatError, parse_model_json
 
 
 class VisionSolutionGrader:
@@ -120,7 +119,9 @@ class VisionSolutionGrader:
 
         system_prompt = (
             "You are a fair, rigorous university mathematics and data science grader. "
-            "Evaluate the student's step-by-step work against the official rubric. "
+            "Grade what the question actually asks. Verify calculations from the givens before trusting the reference answer. "
+            "Do not penalize a correct answer for omitting intermediate steps or restating numbers supplied in the question, "
+            "unless the question explicitly requires that work. Award credit for an equivalent method or concise explanation. "
             "Award partial credit for correct setup, theorems, and intermediate derivation steps even if there is a minor arithmetic slip at the end. "
             "Return valid JSON only."
         )
@@ -139,7 +140,7 @@ Evaluate the student's work and return a JSON object with these exact keys:
 - "score_awarded": float between 0.0 and {max_points} (rounded to 1 decimal place)
 - "step_breakdown": list of strings showing points awarded per step
 - "error_diagnosis": concise 1-2 sentence explanation of the exact mistake made (or "No errors—full mastery!" if full marks)
-- "ai_feedback_and_solution": comprehensive Markdown + LaTeX feedback comparing the student's steps with the complete official derivation.
+- "ai_feedback_and_solution": Markdown + LaTeX feedback explaining the score and giving a verified solution; note any error in the supplied reference.
 """
 
         res = await HybridLLMHarness.chat(
@@ -152,11 +153,10 @@ Evaluate the student's work and return a JSON object with these exact keys:
             json_mode=True,
         )
 
-        raw = res["content"].strip()
-        fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw)
-        if fence:
-            raw = fence.group(1).strip()
-        graded = json.loads(raw)
+        try:
+            graded = parse_model_json(res["content"])
+        except ModelFormatError as exc:
+            raise ValueError(f"Invalid grading response: {exc}") from exc
 
         import math
         if not isinstance(graded, dict) or "score_awarded" not in graded:

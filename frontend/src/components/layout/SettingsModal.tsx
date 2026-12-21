@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import axios from 'axios';
 import {
   Settings,
   CheckCircle2,
+  AlertCircle,
   Wifi,
   Save,
   X,
@@ -12,7 +14,7 @@ import {
   RefreshCw,
   ExternalLink,
 } from 'lucide-react';
-import { OmniStudyAPI } from '../../services/api';
+import { OmniStudyAPI, requestError } from '../../services/api';
 
 interface Props {
   isOpen: boolean;
@@ -51,12 +53,27 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
   const [saving, setSaving] = useState(false);
   const [syncingToken, setSyncingToken] = useState(false);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, saving, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let canceled = false;
     setSavedBanner(null);
+    setErrorBanner(null);
     OmniStudyAPI.getSettings()
       .then((data) => {
+        if (canceled) return;
         setForm({
           ...data,
           openai_model: data.openai_model || 'terra-6.1',
@@ -67,13 +84,21 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
           um_detected_models: data.um_detected_models,
         });
       })
-      .catch(() => {
+      .catch((error) => {
+        if (canceled) return;
+        const message =
+          axios.isAxiosError(error) && !error.response
+            ? 'Backend server on port 8000 is stopped. Run the start command in terminal or relaunch OmniStudy AI.app.'
+            : requestError(error, 'Could not load settings from the local server.');
+        setErrorBanner(message);
         setStatus({
           um_genai_connected: false,
-          um_genai_status:
-            'Backend server on port 8000 is stopped. Run the start command in terminal or relaunch OmniStudy AI.app.',
+          um_genai_status: message,
         });
       });
+    return () => {
+      canceled = true;
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -81,6 +106,7 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
   const handleSyncFromBrowser = async () => {
     setSyncingToken(true);
     setSavedBanner(null);
+    setErrorBanner(null);
     try {
       const res = await OmniStudyAPI.syncBrowserToken();
       if (res.synced) {
@@ -93,8 +119,10 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
         setSavedBanner(res.reason || 'Synced fresh UM GenAI token!');
         onSaved();
       } else {
-        setSavedBanner(res.reason || 'Could not auto-read token.');
+        setErrorBanner(res.reason || 'Could not auto-read token.');
       }
+    } catch (error) {
+      setErrorBanner(requestError(error, 'Could not sync token from browser.'));
     } finally {
       setSyncingToken(false);
     }
@@ -104,6 +132,7 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
     e.preventDefault();
     setSaving(true);
     setSavedBanner(null);
+    setErrorBanner(null);
     try {
       const res = await OmniStudyAPI.updateSettings(form);
       setStatus({
@@ -113,14 +142,24 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
       });
       setSavedBanner('Settings saved & AI routing updated!');
       onSaved();
+    } catch (error) {
+      setErrorBanner(requestError(error, 'Could not save settings. Please retry.'));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
       <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
         onSubmit={handleSave}
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl"
       >
@@ -128,7 +167,7 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
           <div className="flex items-center gap-2.5">
             <Settings className="h-5 w-5 text-indigo-400" />
             <div>
-              <h2 className="text-base font-bold text-white">
+              <h2 id="settings-modal-title" className="text-base font-bold text-white">
                 AI Routing, UM GenAI Token & Backup Models
               </h2>
               <p className="text-[11px] text-slate-400">
@@ -147,8 +186,10 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
             </button>
             <button
               type="button"
+              aria-label="Close"
+              disabled={saving}
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-50"
             >
               <X className="h-4 w-4" />
             </button>
@@ -257,13 +298,13 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
 
             <div>
               <label className="block text-[11px] text-slate-400 mb-1">
-                UMPASS JWT Bearer / Cookie Token
+                UMPASS JWT Bearer / Cookie Token (`eyJhbGci...`)
               </label>
               <input
                 type={showSecrets ? 'text' : 'password'}
                 value={form.open_webui_api_key || ''}
                 onChange={(e) => setForm({ ...form, open_webui_api_key: e.target.value })}
-                placeholder="Click Auto-Catch above or paste your token"
+                placeholder="Click Auto-Catch above or paste eyJhbGci... token"
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-emerald-300"
               />
             </div>
@@ -355,10 +396,15 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
           </div>
         </div>
 
-        <div className="flex items-center justify-between border-t border-slate-800 bg-slate-950 px-6 py-3.5">
-          {savedBanner ? (
+        <div className="flex items-center justify-between gap-3 border-t border-slate-800 bg-slate-950 px-6 py-3.5">
+          {errorBanner ? (
+            <span role="alert" className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+              {errorBanner}
+            </span>
+          ) : savedBanner ? (
             <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
               {savedBanner}
             </span>
           ) : (
@@ -367,11 +413,12 @@ export const SettingsModal: React.FC<Props> = ({ isOpen, onClose, onSaved }) => 
             </span>
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
+              disabled={saving}
               onClick={onClose}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs text-slate-300 hover:bg-slate-700"
+              className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
             >
               Close
             </button>

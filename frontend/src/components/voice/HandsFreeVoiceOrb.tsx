@@ -64,6 +64,20 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
   const audioChunksRef = useRef<Blob[]>([]);
   const rafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const pendingTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const clearPendingTimeouts = () => {
+    pendingTimeoutsRef.current.forEach((id) => clearTimeout(id));
+    pendingTimeoutsRef.current = [];
+  };
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      pendingTimeoutsRef.current = pendingTimeoutsRef.current.filter((item) => item !== id);
+      fn();
+    }, ms);
+    pendingTimeoutsRef.current.push(id);
+  };
 
   activeFlagRef.current = isHandsFreeActive;
   voiceLangRef.current = voiceLang;
@@ -290,17 +304,19 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
 
   // Explicit user Spacebar / Button interrupt: the ONLY way to unlock during Transcribing/Thinking/Speaking
   const interruptAiAndListenNow = () => {
+    clearPendingTimeouts();
     killAllAudioPlayback();
     stopMicHardware();
     turnPhaseRef.current = 'idle';
     if (activeFlagRef.current) {
-      setTimeout(() => startNextListeningUtterance(), 150);
+      scheduleTimeout(() => startNextListeningUtterance(), 150);
     } else {
       setStatus('idle');
     }
   };
 
   const handleLanguageChange = (newLang: 'en-US' | 'zh-HK' | 'zh-CN') => {
+    clearPendingTimeouts();
     voiceLangRef.current = newLang;
     setVoiceLang(newLang);
     killAllAudioPlayback();
@@ -309,7 +325,7 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
     setHistory([]);
     historyRef.current = [];
     if (activeFlagRef.current) {
-      setTimeout(() => startNextListeningUtterance(), 180);
+      scheduleTimeout(() => startNextListeningUtterance(), 180);
     } else {
       setStatus('idle');
     }
@@ -356,7 +372,7 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
     if (tokenAtStart !== sessionTokenRef.current) return;
 
     // Wait 400ms after the speaker finishes so room echo completely dies out before unlocking the mic!
-    setTimeout(() => {
+    scheduleTimeout(() => {
       if (tokenAtStart !== sessionTokenRef.current) return;
       turnPhaseRef.current = 'idle';
       if (activeFlagRef.current) {
@@ -447,12 +463,14 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
       turnPhaseRef.current = 'idle';
       startNextListeningUtterance();
     } else {
+      clearPendingTimeouts();
       killAllAudioPlayback();
       stopMicHardware();
       turnPhaseRef.current = 'idle';
       setStatus('idle');
     }
     return () => {
+      clearPendingTimeouts();
       killAllAudioPlayback();
       stopMicHardware();
       turnPhaseRef.current = 'idle';
@@ -463,9 +481,9 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
     status === 'transcribing' || status === 'thinking' || status === 'speaking';
 
   return (
-    <div className="fixed bottom-5 right-6 z-40 flex flex-col items-end">
+    <div className="fixed bottom-3 right-3 z-40 flex flex-col items-end sm:bottom-5 sm:right-6">
       {isDrawerOpen && (
-        <div className="mb-3 flex h-96 w-96 flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900/95 shadow-2xl backdrop-blur-md">
+        <div className="mb-3 flex h-96 max-h-[min(24rem,calc(100dvh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900/95 shadow-2xl backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-indigo-400" />
@@ -482,6 +500,7 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
             <div className="flex items-center gap-1.5">
               <Globe className="h-3.5 w-3.5 text-indigo-400" />
               <select
+                aria-label="Voice tutor language"
                 value={voiceLang}
                 onChange={(e) => handleLanguageChange(e.target.value as any)}
                 className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[11px] font-semibold text-slate-100"
@@ -492,6 +511,7 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
               </select>
               <button
                 type="button"
+                aria-label="Reset mic and clear audio queue"
                 onClick={() => interruptAiAndListenNow()}
                 title="Reset Mic & Clear Audio Queue"
                 className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-emerald-400"
@@ -500,6 +520,7 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
               </button>
               <button
                 type="button"
+                aria-label="Collapse voice tutor"
                 onClick={() => setIsDrawerOpen(false)}
                 className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -625,7 +646,8 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
             />
             <button
               type="submit"
-              className="rounded-lg bg-indigo-600 p-1.5 text-white hover:bg-slate-500"
+              aria-label="Send message"
+              className="rounded-lg bg-indigo-600 p-1.5 text-white hover:bg-indigo-500"
             >
               <Send className="h-3.5 w-3.5" />
             </button>
@@ -636,6 +658,7 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
       <div className="flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur">
         <button
           type="button"
+          aria-pressed={isHandsFreeActive}
           onClick={() => {
             const next = !isHandsFreeActive;
             setIsHandsFreeActive(next);
@@ -691,6 +714,8 @@ export const HandsFreeVoiceOrb: React.FC<Props> = ({
 
         <button
           type="button"
+          aria-label={isDrawerOpen ? 'Close voice tutor chat' : 'Open voice tutor chat'}
+          aria-expanded={isDrawerOpen}
           onClick={() => setIsDrawerOpen((o) => !o)}
           className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-800 text-slate-300 hover:bg-slate-700"
         >

@@ -1,10 +1,7 @@
 import asyncio
-import json
-import time
-import pytest
 from database import SessionLocal
 from models import ChapterSection
-from services.llm_harness import HybridLLMHarness
+from services.scope import page_numbers
 from services.slide_scope_rag import SlideScopeRAG
 
 
@@ -36,16 +33,11 @@ def test_selected_regeneration_uses_original_source(client,seeded,monkeypatch):
         assert db.get(ChapterSection,ids[1]).extracted_study_notes=='Notes 2'
 
 
-def test_mapping_visits_all_pages(monkeypatch):
-    visited=[]
-    async def mapping(messages,**kwargs):
-        import re
-        text=messages[-1]['content'];pages=[int(n) for n in re.findall(r'SLIDE (\d+):',text)];visited.extend(pages)
-        return {'content':json.dumps({'sections':[{'section_title':'Topic','slide_pages':','.join(map(str,pages)),'extracted_study_notes':'evidence'}]})}
-    monkeypatch.setattr(HybridLLMHarness,'chat',mapping)
-    result=asyncio.run(SlideScopeRAG.map_slide_sections('Course','Chapter',[{'slide_number':i,'text':'facts'} for i in range(1,30)]))
-    assert sorted(visited)==list(range(1,30))
-    assert len(result)==4
+def test_local_mapping_covers_all_pages_once():
+    pages = [{'slide_number': i, 'text': 'facts'} for i in range(1, 30)]
+    result = SlideScopeRAG.map_slide_sections(pages)
+    assert [page for section in result for page in page_numbers(section['slide_pages'])] == list(range(1, 30))
+    assert all(len(page_numbers(section['slide_pages'])) <= 5 for section in result)
 
 
 def test_actual_pdf_download(client,seeded):

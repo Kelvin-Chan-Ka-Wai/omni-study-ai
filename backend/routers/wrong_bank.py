@@ -1,11 +1,14 @@
 import json
+from typing import Literal
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from config import settings
 from database import get_db
-from models import WrongQuestionBank
+from models import Chapter, WrongQuestionBank
+from services.mastery import course_chapters
+from services.model_json import ModelFormatError
 from services.llm_harness import HybridLLMHarness
 from services.scoring_engine import ScoringEngine
 from services.slide_scope_rag import SlideScopeRAG
@@ -20,6 +23,7 @@ class AttemptWrongRequest(BaseModel):
 class WrongItemResponse(BaseModel):
     id: int
     chapter_id: int
+    chapter_title: str | None = None
     section_id: int | None = None
     question_type: str
     core_concept_tag: str
@@ -70,12 +74,13 @@ def _serialize_wrong_item(item: WrongQuestionBank) -> dict:
     return {
         "id": item.id,
         "chapter_id": item.chapter_id,
+        "chapter_title": item.chapter.chapter_title if item.chapter else None,
         "section_id": getattr(item, "section_id", None),
         "question_type": item.question_type or "mcq_single",
         "core_concept_tag": item.core_concept_tag or "Slide Concept",
         "slide_reference": item.slide_reference or "Slides",
         "prompt_markdown": SlideScopeRAG.sanitize_markdown_latex_notes(item.prompt_markdown or ""),
-        "options": parsed_opts,
+        "options": {key: SlideScopeRAG.sanitize_markdown_latex_notes(str(value)) for key, value in parsed_opts.items()} if parsed_opts else parsed_opts,
         "correct_answer": item.correct_answer or "",
         "user_wrong_answer": getattr(item, "user_wrong_answer", "") or "",
         "ai_diagnosis_and_solution": SlideScopeRAG.sanitize_markdown_latex_notes(
@@ -98,9 +103,13 @@ def _serialize_wrong_item(item: WrongQuestionBank) -> dict:
 def list_wrong_questions(
     chapter_id: int,
     status: str = Query("active", pattern="^(active|graduated|all)$"),
+    scope: Literal["chapter", "course"] = "chapter",
     db: Session = Depends(get_db),
 ):
-    query = db.query(WrongQuestionBank).filter(WrongQuestionBank.chapter_id == chapter_id)
+    chapter = db.get(Chapter, chapter_id)
+    if not chapter: raise HTTPException(404, 'Chapter not found')
+    ids = [c.id for c in course_chapters(db, chapter)] if scope == 'course' else [chapter_id]
+    query = db.query(WrongQuestionBank).filter(WrongQuestionBank.chapter_id.in_(ids))
     if status != "all":
         query = query.filter(WrongQuestionBank.status == status)
     items = query.order_by(WrongQuestionBank.id.desc()).all()
@@ -174,8 +183,6 @@ Return JSON only: {{"is_correct": true or false, "feedback": "1 concise sentence
         item.consecutive_correct_count = min(required_streak, (getattr(item, "consecutive_correct_count", 0) or 0) + 1)
         if item.consecutive_correct_count >= required_streak:
             item.status = "graduated"
-            if hasattr(item, "graduated_at"):
-                item.graduated_at = datetime.utcnow()
     else:
         item.consecutive_correct_count = 0
         item.status = "active"
@@ -199,14 +206,19 @@ async def mutate_wrong_question(
         raise HTTPException(status_code=404, detail="Wrong question not found")
 
     original = {"prompt_markdown": item.prompt_markdown, "options_json": item.options_json, "correct_answer": item.correct_answer}
-    mutated = await SlideScopeRAG.mutate_wrong_question({
-        "question_type": item.question_type,
-        "core_concept_tag": item.core_concept_tag,
-        "slide_reference": item.slide_reference,
-        "prompt_markdown": item.prompt_markdown,
-        "options_json": getattr(item, "options_json", None),
-        "correct_answer": item.correct_answer,
-    })
+    try:
+        mutated = await SlideScopeRAG.mutate_wrong_question({
+            "question_type": item.question_type,
+            "core_concept_tag": item.core_concept_tag,
+            "slide_reference": item.slide_reference,
+            "prompt_markdown": item.prompt_markdown,
+            "options_json": getattr(item, "options_json", None),
+            "correct_answer": item.correct_answer,
+        })
+    except ModelFormatError:
+        raise HTTPException(502, "Twin question format was invalid; original question preserved.") from None
+    except Exception:
+        raise HTTPException(503, "Twin question generation is unavailable; original question preserved.") from None
 
     if not isinstance(mutated, dict) or not mutated.get("prompt_markdown") or not mutated.get("correct_answer"):
         raise HTTPException(502, "Incomplete twin question; original question preserved.")
